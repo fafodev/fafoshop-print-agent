@@ -20,6 +20,9 @@ import javax.print.PrintException;
 import javax.print.PrintService;
 import javax.print.PrintServiceLookup;
 import javax.print.SimpleDoc;
+import javax.print.attribute.HashPrintRequestAttributeSet;
+import javax.print.attribute.PrintRequestAttributeSet;
+import javax.print.attribute.standard.PrinterResolution;
 
 /**
  * Bọc {@code javax.print} (chuẩn JDK, module {@code java.desktop}) —
@@ -118,10 +121,48 @@ final class PrinterService {
 
 		job.setPrintable(new ImagePrintable(image), pageFormat);
 
+		// BẮT BUỘC yêu cầu rõ độ phân giải in cao nhất máy in hỗ trợ — không
+		// gọi job.print() KHÔNG kèm attribute vì khi đó driver tự chọn chế độ
+		// mặc định của NÓ (có thể là Draft/độ phân giải thấp gây mờ, không
+		// nhất thiết là độ phân giải gốc của đầu in) — đã gặp thật lúc test
+		// (chữ mờ, đứt nét dù ảnh gốc rất nét).
+		PrintRequestAttributeSet attributes = new HashPrintRequestAttributeSet();
+		PrinterResolution bestResolution = findBestResolution(target);
+		if (bestResolution != null) {
+			attributes.add(bestResolution);
+		}
+
+		String resolutionLog = bestResolution == null
+				? "mac_dinh_driver"
+				: bestResolution.getCrossFeedResolution(PrinterResolution.DPI) + "x"
+						+ bestResolution.getFeedResolution(PrinterResolution.DPI) + "dpi";
 		log.println("[print-agent] In:Start printer=" + printerName + " image=" + image.getWidth() + "x" + image.getHeight()
-				+ " paperPt=" + Math.round(pageFormat.getWidth()) + "x" + Math.round(pageFormat.getHeight()));
-		job.print();
+				+ " paperPt=" + Math.round(pageFormat.getWidth()) + "x" + Math.round(pageFormat.getHeight())
+				+ " resolution=" + resolutionLog);
+		job.print(attributes);
 		log.println("[print-agent] In:Success printer=" + printerName);
+	}
+
+	/** Độ phân giải in CAO NHẤT máy in khai báo hỗ trợ (vd 305x305dpi với SATO_BRCVN_01) — null nếu máy in không khai báo. */
+	private PrinterResolution findBestResolution(PrintService target) {
+		Object supported = target.getSupportedAttributeValues(PrinterResolution.class, null, null);
+		if (!(supported instanceof PrinterResolution[])) {
+			log.println("[print-agent] Resolution:NoneReported (may in khong khai bao PrinterResolution qua javax.print)");
+			return null;
+		}
+
+		PrinterResolution[] resolutions = (PrinterResolution[]) supported;
+		PrinterResolution best = null;
+		int bestDpi = -1;
+		for (PrinterResolution r : resolutions) {
+			int dpi = r.getCrossFeedResolution(PrinterResolution.DPI);
+			log.println("[print-agent] Resolution:Option " + dpi + "x" + r.getFeedResolution(PrinterResolution.DPI) + "dpi");
+			if (dpi > bestDpi) {
+				bestDpi = dpi;
+				best = r;
+			}
+		}
+		return best;
 	}
 
 	/**
