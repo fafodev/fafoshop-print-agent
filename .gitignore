@@ -1,0 +1,6 @@
+target/
+dist/
+*.class
+.DS_Store
+agent.properties
+*.log
