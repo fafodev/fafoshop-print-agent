@@ -22,6 +22,10 @@ thư mục với file `.jar`:
 ```properties
 port=9199
 allowedOrigins=http://localhost:4200,https://pos.fafoshop.vn
+# CHỈ bật lúc debug — lưu đè ảnh vừa in vào agent-last-print.png để kiểm tra
+# đúng nội dung agent nhận được (tách bạch lỗi render FE khỏi lỗi in vật lý).
+# KHÔNG bật ở môi trường thật vì sẽ lưu lại nội dung hoá đơn khách trên đĩa.
+debugSaveLastPrint=false
 ```
 
 ## Kiểm tra nhanh (không cần frontend)

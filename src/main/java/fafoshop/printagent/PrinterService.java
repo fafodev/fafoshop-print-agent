@@ -4,6 +4,7 @@ import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.awt.print.PageFormat;
+import java.awt.print.Paper;
 import java.awt.print.Printable;
 import java.awt.print.PrinterException;
 import java.awt.print.PrinterJob;
@@ -78,6 +79,16 @@ final class PrinterService {
 	 * {@link #print(String, String)}) vì cần vẽ (Graphics2D) chứ không chỉ
 	 * gửi luồng byte thô — API chuẩn JDK, không phải dependency ngoài.
 	 */
+	/**
+	 * DPI (điểm ảnh/inch) coi ảnh bill là được vẽ ở độ phân giải này — khớp độ
+	 * phân giải chuẩn phổ biến của máy in nhiệt 58mm (203dpi, ~384 dot bề
+	 * rộng in được ~48mm — xem comment CANVAS_WIDTH_PX trong
+	 * fafoshop/src/app/pos/bill/bill-canvas-renderer.service.ts). Dùng con
+	 * số này để tự dựng khổ giấy (Paper) đúng kích thước vật lý thay vì tin
+	 * vào khổ giấy MẶC ĐỊNH của máy in đang chọn.
+	 */
+	private static final double PRINT_DPI = 203.0;
+
 	void printImage(String printerName, BufferedImage image) throws PrinterNotFoundException, PrinterException {
 		PrintService target = findByName(printerName);
 		if (target == null) {
@@ -87,15 +98,37 @@ final class PrinterService {
 		PrinterJob job = PrinterJob.getPrinterJob();
 		job.setPrintService(target);
 
-		PageFormat pageFormat = job.defaultPage();
+		// Tự dựng khổ giấy khớp CHÍNH XÁC kích thước ảnh ở PRINT_DPI, lề = 0 —
+		// KHÔNG dùng job.defaultPage() (khổ giấy MẶC ĐỊNH của máy in đang
+		// chọn, hoàn toàn không liên quan tới kích thước bill thật, gây co
+		// giãn (scale) sai lệch khó lường tuỳ máy in — đã gặp thật lúc test:
+		// bill bị thu nhỏ/mờ, cột số tiền bên phải bị đẩy ra ngoài vùng in).
+		// job.validatePage() sau đó để driver chấp nhận khổ nếu hỗ trợ khổ
+		// tuỳ chỉnh, hoặc trả về khổ gần nhất driver hỗ trợ nếu không.
+		double widthPoints = image.getWidth() * 72.0 / PRINT_DPI;
+		double heightPoints = image.getHeight() * 72.0 / PRINT_DPI;
+
+		Paper paper = new Paper();
+		paper.setSize(widthPoints, heightPoints);
+		paper.setImageableArea(0, 0, widthPoints, heightPoints);
+
+		PageFormat pageFormat = new PageFormat();
+		pageFormat.setPaper(paper);
+		pageFormat = job.validatePage(pageFormat);
+
 		job.setPrintable(new ImagePrintable(image), pageFormat);
 
-		log.println("[print-agent] In:Start printer=" + printerName + " image=" + image.getWidth() + "x" + image.getHeight());
+		log.println("[print-agent] In:Start printer=" + printerName + " image=" + image.getWidth() + "x" + image.getHeight()
+				+ " paperPt=" + Math.round(pageFormat.getWidth()) + "x" + Math.round(pageFormat.getHeight()));
 		job.print();
 		log.println("[print-agent] In:Success printer=" + printerName);
 	}
 
-	/** Vẽ {@code image} lên trang, scale vừa khít bề rộng vùng in, giữ tỉ lệ, neo góc trên-trái. */
+	/**
+	 * Vẽ {@code image} lên trang, scale vừa khít vùng in thật SAU KHI driver
+	 * validate khổ giấy (có thể khác khổ tự dựng ở printImage() nếu máy in
+	 * không hỗ trợ khổ tuỳ chỉnh) — giữ đúng tỉ lệ ảnh gốc, canh giữa.
+	 */
 	private static final class ImagePrintable implements Printable {
 
 		private final BufferedImage image;
@@ -113,10 +146,13 @@ final class PrinterService {
 			Graphics2D g2d = (Graphics2D) graphics;
 			g2d.translate(pageFormat.getImageableX(), pageFormat.getImageableY());
 
-			double scale = pageFormat.getImageableWidth() / image.getWidth();
+			double scaleX = pageFormat.getImageableWidth() / image.getWidth();
+			double scaleY = pageFormat.getImageableHeight() / image.getHeight();
+			double scale = Math.min(scaleX, scaleY);
 			int drawWidth = (int) Math.round(image.getWidth() * scale);
 			int drawHeight = (int) Math.round(image.getHeight() * scale);
-			g2d.drawImage(image, 0, 0, drawWidth, drawHeight, null);
+			int offsetX = (int) Math.round((pageFormat.getImageableWidth() - drawWidth) / 2);
+			g2d.drawImage(image, offsetX, 0, drawWidth, drawHeight, null);
 
 			return PAGE_EXISTS;
 		}
