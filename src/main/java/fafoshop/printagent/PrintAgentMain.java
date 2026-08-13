@@ -1,7 +1,6 @@
 package fafoshop.printagent;
 
 import java.awt.image.BufferedImage;
-import java.awt.print.PrinterException;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -168,7 +167,7 @@ public final class PrintAgentMain {
 		} catch (PrinterService.PrinterNotFoundException e) {
 			writeJson(exchange, 404, new Json.ObjectBuilder().putBoolean("ok", false)
 					.putString("error", e.getMessage()).build());
-		} catch (PrintException | PrinterException e) {
+		} catch (PrintException e) {
 			writeJson(exchange, 502, new Json.ObjectBuilder().putBoolean("ok", false)
 					.putString("error", "Máy in từ chối lệnh in: " + e.getMessage()).build());
 		} catch (IllegalArgumentException e) {
