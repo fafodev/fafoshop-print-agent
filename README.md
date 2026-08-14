@@ -42,15 +42,29 @@ curl -X POST http://127.0.0.1:9199/print \
 
 - `POST /print` với `{"printerName":"...","imageBase64":"<PNG base64>"}` —
   đường CHÍNH dùng để in bill thật: frontend vẽ toàn bộ bill (chữ + QR) lên
-  `<canvas>`, agent chỉ in lại y hệt ảnh đó bằng `java.awt.print.PrinterJob`
-  (đi qua driver chuẩn OS, không gửi lệnh ESC/POS thô) — tránh mọi vấn đề
-  bảng mã tiếng Việt trên máy in nhiệt vì chữ đã được trình duyệt rasterize
-  sẵn. Vì đi qua driver chuẩn nên KHÔNG cần đặt printer queue ở chế độ
-  Raw/Generic — chỉ cần cấu hình đúng khổ giấy tuỳ chỉnh (~58mm) cho máy in
-  đó trong driver, giống hướng dẫn thông thường của máy in nhiệt.
+  `<canvas>`, agent in lại y hệt ảnh đó qua `javax.print`
+  (`DocFlavor.BYTE_ARRAY.PNG` + `MediaPrintableArea`, đi qua driver chuẩn OS,
+  không gửi lệnh ESC/POS thô) — tránh mọi vấn đề bảng mã tiếng Việt trên máy
+  in nhiệt vì chữ đã được trình duyệt rasterize sẵn. **KHÔNG dùng
+  `java.awt.print.PrinterJob`** — đã thử và bỏ (driver Seagull xử lý API đó
+  không đáng tin, xem `../docs/pos-in-hoa-don.md` mục 10 và
+  `../docs/pos-in-nhan-san-pham.md` mục 6). Vì đi qua driver chuẩn nên KHÔNG
+  cần đặt printer queue ở chế độ Raw/Generic — chỉ cần cấu hình đúng khổ
+  giấy tuỳ chỉnh cho máy in đó trong driver, giống hướng dẫn thông thường
+  của máy in nhiệt.
 - `POST /print` với `{"printerName":"...","content":"text thuần"}` — chỉ
   dùng để test nhanh bằng `curl`, KHÔNG dùng cho bill thật (không kiểm soát
   được layout/font qua các máy in khác nhau).
+- Thêm field tuỳ chọn `"printProfile":"label"` đi kèm `imageBase64` +
+  BẮT BUỘC `"printableAreaWidthMm":<số>` (tuỳ chọn thêm
+  `printableAreaXMm`/`printableAreaTopMm`, mặc định 0, CHỈ nhận số ≥0) —
+  chuyển sang đường `PrinterService.printImageWithWidthMm()`: vùng in
+  = ĐÚNG số FE truyền vào, KHÔNG tự đọc khổ giấy mặc định driver báo cáo
+  (đã xác nhận `javax.print` đọc SAI khổ giấy Stock die-cut custom — xem
+  `../docs/pos-in-nhan-san-pham.md` mục 6 để biết đầy đủ chẩn đoán root
+  cause + cách sửa đúng ở driver Position Adjustment). Dùng cho in nhãn
+  sản phẩm. Thiếu field `printProfile` = mặc định đường bill như cũ
+  (`PrinterService.printImage()`, số đo hardcode riêng khổ hoá đơn 56mm).
 
 ## Đóng gói cho macOS (Apple Silicon) — KHÔNG cần cài Java trên máy khách
 

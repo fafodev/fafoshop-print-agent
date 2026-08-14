@@ -127,6 +127,22 @@ public final class PrintAgentMain {
 	 *   để test nhanh (curl) hoặc in nội dung không cần layout đặc biệt.</li>
 	 * </ul>
 	 * Có cả 2 field thì ưu tiên {@code imageBase64}.
+	 *
+	 * <p>Kèm {@code imageBase64} có thể có thêm field tuỳ chọn
+	 * {@code "printProfile":"label"} — chọn đường in NHÃN sản phẩm
+	 * ({@link PrinterService#printImageWithWidthMm}) thay vì đường bill (số
+	 * đo hardcode riêng khổ 56mm, {@link PrinterService#printImage(String, BufferedImage)}) —
+	 * xem docs/pos-in-nhan-san-pham.md (gốc workspace). Thiếu field
+	 * {@code printProfile} (hoặc giá trị khác "label") = mặc định đường bill
+	 * như cũ, KHÔNG đổi hành vi bill hiện có. Khi {@code printProfile="label"}
+	 * BẮT BUỘC kèm thêm {@code "printableAreaWidthMm":<số>} (mm, khổ nhãn
+	 * thật FE đã cấu hình) — KHÔNG tự suy ra từ khổ giấy mặc định driver báo
+	 * cáo nữa (đã chứng minh {@code javax.print} đọc sai kích thước Stock
+	 * die-cut custom dù driver/Windows biết đúng). Có thể kèm thêm tuỳ chọn
+	 * {@code "printableAreaXMm"}/{@code "printableAreaTopMm"} (mm, mặc định 0
+	 * nếu thiếu) — canh lệch trái/trên, cần vì driver/đầu in không tôn trọng
+	 * x=0/top=0 tuyệt đối trên thực tế (xem Javadoc
+	 * {@link PrinterService#printImageWithWidthMm}).</p>
 	 */
 	private static void handlePrint(HttpExchange exchange, PrinterService printerService, AgentConfig config) throws IOException {
 		if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
@@ -140,6 +156,10 @@ public final class PrintAgentMain {
 		String printerName = fields.get("printerName");
 		String imageBase64 = fields.get("imageBase64");
 		String content = fields.get("content");
+		boolean labelProfile = "label".equals(fields.get("printProfile"));
+		String printableAreaWidthMmRaw = fields.get("printableAreaWidthMm");
+		String printableAreaXMmRaw = fields.get("printableAreaXMm");
+		String printableAreaTopMmRaw = fields.get("printableAreaTopMm");
 
 		if (printerName == null || printerName.trim().isEmpty()) {
 			writeJson(exchange, 400, new Json.ObjectBuilder().putBoolean("ok", false)
@@ -153,13 +173,60 @@ public final class PrintAgentMain {
 			return;
 		}
 
+		Float printableAreaWidthMm = null;
+		float printableAreaXMm = 0f;
+		float printableAreaTopMm = 0f;
+		if (labelProfile) {
+			try {
+				printableAreaWidthMm = printableAreaWidthMmRaw == null
+						? null
+						: Float.parseFloat(printableAreaWidthMmRaw.trim());
+			} catch (NumberFormatException e) {
+				printableAreaWidthMm = null;
+			}
+			if (printableAreaWidthMm == null || printableAreaWidthMm <= 0f) {
+				writeJson(exchange, 400, new Json.ObjectBuilder().putBoolean("ok", false)
+						.putString("error", "printProfile=\"label\" bắt buộc kèm printableAreaWidthMm (mm, khổ nhãn thật) hợp lệ.")
+						.build());
+				return;
+			}
+			// Tuỳ chọn, mặc định 0 nếu thiếu/không parse được — canh lệch
+			// trái/trên, xem Javadoc handlePrint() + PrinterService.printImageWithWidthMm().
+			try {
+				printableAreaXMm = printableAreaXMmRaw == null ? 0f : Float.parseFloat(printableAreaXMmRaw.trim());
+			} catch (NumberFormatException e) {
+				printableAreaXMm = 0f;
+			}
+			try {
+				printableAreaTopMm = printableAreaTopMmRaw == null ? 0f : Float.parseFloat(printableAreaTopMmRaw.trim());
+			} catch (NumberFormatException e) {
+				printableAreaTopMm = 0f;
+			}
+		}
+
 		try {
 			if (imageBase64 != null && !imageBase64.trim().isEmpty()) {
 				BufferedImage image = decodeImage(imageBase64);
 				if (config.debugSaveLastPrint) {
 					saveDebugImage(image);
 				}
-				printerService.printImage(printerName, image);
+				if (labelProfile) {
+					// ĐÃ THỬ HẾT các đường thay thế đi qua java.awt.print (trực
+					// tiếp qua printImageViaGraphics, hoặc gián tiếp qua
+					// javax.print SERVICE_FORMATTED.PRINTABLE) — CẢ 2 đều bị
+					// driver Seagull xử lý sai nặng hơn (bỏ qua attributes,
+					// callback gọi lại 3 lần — xem lịch sử ở Javadoc 2 method
+					// đó). Chỉ còn BYTE_ARRAY.PNG (method dưới) là đáng tin —
+					// đọc/tính đúng kích thước, chỉ còn lệch vị trí cố định
+					// ~4mm/~1mm KHÔNG sửa được từ phía code (đã loại trừ auto-
+					// crop/Media/Resolution) — ĐÃ TÌM RA chỗ sửa đúng: driver
+					// có "Position Adjustment" (Horizontal/Vertical Offset)
+					// riêng ở Advanced Options → Printing Position, xem
+					// docs/pos-in-nhan-san-pham.md.
+					printerService.printImageWithWidthMm(printerName, image, printableAreaWidthMm, printableAreaXMm, printableAreaTopMm);
+				} else {
+					printerService.printImage(printerName, image);
+				}
 			} else {
 				printerService.print(printerName, content);
 			}
